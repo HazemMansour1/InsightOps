@@ -30,3 +30,16 @@ Initial setup requires internet access to download Python and dependencies.
 
 Commit `.python-version`, `pyproject.toml`, and `uv.lock`.
 After changing dependencies, commit the updated lockfile.
+
+## Local Olist data (SCRUM-12)
+
+Follow [the dataset instructions](data/README.md) to download the Olist CSVs into
+the ignored `data/raw/` directory. From the repository root, verify them with:
+
+```powershell
+uv run python src/insightops/verify_olist.py --data-dir data/raw
+```
+
+The checker prints data row counts for the three required files and exits with a
+nonzero status if validation fails. Unit tests use temporary synthetic CSVs, so
+`uv run pytest` works without downloading the dataset.
