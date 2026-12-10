@@ -60,6 +60,14 @@ without duplicating rows. The generated database directory is ignored by Git.
 See [the data README](data/README.md#duckdb-ingestion-scrum-19) for options, SQL,
 and verification details.
 
+## Dataset metadata (SCRUM-23)
+
+Olist is registered in [data/contexts/olist.json](data/contexts/olist.json), using
+the version 1 Dataset Context format. See [the format and usage guide](data/dataset_context.md)
+for its schema, relationships, business definitions, loading example, and trust
+boundaries. Loading this metadata requires no database, downloaded data, or API key.
+This metadata-only step leaves existing SQL generation and execution unchanged.
+
 ## Generate SQL with Groq (SCRUM-21)
 
 This prototype accepts one English question and prints a generated DuckDB query.

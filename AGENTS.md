@@ -9,6 +9,15 @@
 - Follow existing project conventions.
 - Keep code readable and maintainable.
 
+## Readability and Refactoring
+- Write for a developer who knows Python but is new to this repository. Use descriptive names and straightforward control flow.
+- Keep main functions easy to follow as a sequence of meaningful steps. Extract a helper only when it separates a clear responsibility, not merely to reduce function length.
+- Prefer simple, explicit logic over clever expressions, generic validation frameworks, or additional layers.
+- Use concise docstrings and comments to explain data flow and necessary complexity, especially security decisions. Avoid explaining obvious Python syntax.
+- Before refactoring, identify high-impact improvements and their risks. Leave code that is already simple enough untouched; a longer implementation is acceptable when its complexity is necessary.
+- During refactoring, preserve public interfaces, expected outputs, business logic, metadata and dataset access checks, SQL allowlists, read-only restrictions, worker isolation and termination, timeouts, resource/result limits, credential protection, and error handling.
+- Group tests by meaningful behavior. Consolidate only genuinely duplicated coverage; preserve boundary cases and security regressions. Report actual verification results after changes.
+
 ## Development Workflow
 - Work on one Jira issue at a time.
 - Inspect existing code before proposing changes.
