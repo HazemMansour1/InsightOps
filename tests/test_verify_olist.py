@@ -5,7 +5,7 @@ from pathlib import Path
 
 import pytest
 
-from insightops.verify_olist import count_csv_rows, main, verify_dataset
+from insightops.datasets.verify_olist import count_csv_rows, main, verify_dataset
 
 # Explicit source headers keep the fixtures independent of checker constants.
 FIXTURE_HEADERS = {
@@ -166,7 +166,9 @@ def test_main_reports_failure_without_partial_counts(dataset_dir, capsys, invali
 
 
 def test_script_exits_nonzero_for_missing_dataset(tmp_path):
-    script = Path(__file__).resolve().parents[1] / "src/insightops/verify_olist.py"
+    script = (
+        Path(__file__).resolve().parents[1] / "src/insightops/datasets/verify_olist.py"
+    )
     result = subprocess.run(
         [sys.executable, str(script), "--data-dir", str(tmp_path)],
         cwd=tmp_path,

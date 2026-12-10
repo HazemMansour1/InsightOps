@@ -69,6 +69,6 @@
     "purchase_period": "Use orders.order_purchase_timestamp with inclusive start and exclusive end boundaries, without timezone conversion. Apply the question's requested period and status, not fixed January 2018 or delivered-only filters.",
     "order_status": "Status is from the downloaded snapshot, not reconstructed as of the purchase period. Filtering delivered orders does not mean filtering delivery dates.",
     "join_behavior": "An order may have zero or many item lines, and products may have no referencing items. Inner joins exclude orders without items. The products join preserves merchandise value only with unique product keys and valid item references; recheck keys and relationships after reloads. Missing category metadata does not imply a missing product reference.",
-    "schema_observations": "Column types and keys describe the local SCRUM-19 import documented in data/schema.md. Other input data can infer different types. All columns are nullable, and no primary-key or foreign-key constraints are declared. These observations are not enforced guarantees."
+    "schema_observations": "Column types and keys describe the local SCRUM-19 import documented in docs/olist_schema.md. Other input data can infer different types. All columns are nullable, and no primary-key or foreign-key constraints are declared. These observations are not enforced guarantees."
   }
 }

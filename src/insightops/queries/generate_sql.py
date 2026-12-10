@@ -9,7 +9,7 @@ import sys
 import groq
 from groq.types.chat import ChatCompletion
 
-from .datasets import dataset_schema, load_dataset
+from ..datasets.registry import dataset_schema, load_dataset
 
 INSTRUCTIONS = """Generate exactly one DuckDB SELECT query, optionally starting with WITH.
 Return SQL text only, without Markdown, explanations, or tool calls.

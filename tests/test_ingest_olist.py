@@ -6,8 +6,8 @@ from pathlib import Path
 import duckdb
 import pytest
 
-from insightops import ingest_olist
-from insightops.verify_olist import EXPECTED_HEADERS
+from insightops.datasets import ingest_olist
+from insightops.datasets.verify_olist import EXPECTED_HEADERS
 
 
 def write_csv(data_dir, filename, rows):
@@ -235,7 +235,7 @@ def test_module_cli_returns_exit_status(csv_dir, db_path, valid):
         [
             sys.executable,
             "-m",
-            "insightops.ingest_olist",
+            "insightops.datasets.ingest_olist",
             "--data-dir",
             str(csv_dir),
             "--db",

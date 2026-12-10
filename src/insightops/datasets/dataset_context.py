@@ -5,7 +5,7 @@ import re
 from pathlib import Path
 
 FORMAT_VERSION = 1
-OLIST_CONTEXT_PATH = Path(__file__).resolve().parents[2] / "data/contexts/olist.json"
+OLIST_CONTEXT_PATH = Path(__file__).resolve().parents[3] / "data/contexts/olist.json"
 
 
 def _validate_fields(value, required, optional, label):

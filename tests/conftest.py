@@ -5,7 +5,7 @@ import json
 import duckdb
 import pytest
 
-from insightops import datasets
+from insightops.datasets import registry as datasets
 
 
 @pytest.fixture

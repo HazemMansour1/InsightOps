@@ -8,7 +8,7 @@ import duckdb
 
 from .verify_olist import EXPECTED_HEADERS, verify_dataset
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 TABLE_FILES = {
     "orders": "olist_orders_dataset.csv",

@@ -6,7 +6,7 @@ from sqlglot.errors import OptimizeError, ParseError, TokenError, UnsupportedErr
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
-from .datasets import dataset_schema, load_dataset
+from ..datasets.registry import dataset_schema, load_dataset
 
 MAX_SQL_BYTES = 16_384
 

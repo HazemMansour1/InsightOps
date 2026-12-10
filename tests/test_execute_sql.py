@@ -9,8 +9,9 @@ from unittest.mock import Mock
 import duckdb
 import pytest
 
-from insightops import datasets, execute_sql
-from insightops import generate_sql as generator
+from insightops.datasets import registry as datasets
+from insightops.queries import execute_sql
+from insightops.queries import generate_sql as generator
 
 
 def test_reference_query_executes_correctly(database):

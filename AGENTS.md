@@ -54,10 +54,13 @@ Planned technologies are context, not permission to add them. Introduce a planne
 component only when it is required by the approved Jira issue.
 
 ## Repository Layout and Commands
-- Application code: `src/insightops/`.
+- Dataset code: `src/insightops/datasets/` for metadata, registration, ingestion, and verification.
+- Query code: `src/insightops/queries/` for generation, validation, and restricted execution.
 - Tests: `tests/`.
-- Project setup and usage: root `README.md`.
-- Dataset attribution, download instructions, and data commands: `data/README.md`.
+- Project overview, quick setup, and documentation navigation: root `README.md`.
+- Technical documentation and detailed usage: `docs/`.
+- Keep this responsibility-based directory structure; add folders only when new functionality genuinely requires them.
+- Dataset attribution, download instructions, and data commands: `docs/olist_data.md`.
 - Use uv for dependencies; retain `.python-version`, `pyproject.toml`, and `uv.lock` in Git. Do not replace system Python.
 - Use `uv add <package>` for runtime dependencies and `uv add --dev <package>` for development dependencies. Commit the corresponding lockfile changes.
 
@@ -73,8 +76,8 @@ git diff --check
 Manual local-data checks:
 
 ```powershell
-uv run python src/insightops/verify_olist.py --data-dir data/raw
-uv run --directory src python -m insightops.ingest_olist
+uv run python src/insightops/datasets/verify_olist.py --data-dir data/raw
+uv run --directory src python -m insightops.datasets.ingest_olist
 ```
 
 The project is not currently installed as a distribution. The ingestion command
@@ -86,7 +89,7 @@ anchored to the repository root.
 - Keep generated DuckDB databases and related files under ignored `data/processed/`.
 - Never force-add raw data, generated databases, or credentials to Git.
 - Preserve raw files and source header spellings; reuse the existing CSV validator and header definitions.
-- Document dataset source, attribution, applicable license, and manual reproduction commands in `data/README.md`.
+- Document dataset source, attribution, applicable license, and manual reproduction commands in `docs/olist_data.md`.
 - Keep ingestion repeatable, validate source/database row counts and columns, and preserve rollback behavior when changing the loader.
 - Preserve identifiers as text. Current ingestion infers other column types; do not claim it enforces a fixed business schema or relational constraints.
 - Parameterize SQL values and file paths. Interpolate SQL identifiers only from fixed, trusted mappings.

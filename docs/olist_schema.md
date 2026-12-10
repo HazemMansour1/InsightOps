@@ -2,7 +2,7 @@
 
 Observed in the local database created by SCRUM-19 on 2026-12-10, using DuckDB
 2.0.1. These are measurements of this copy, not guarantees about future downloads.
-See [the data README](README.md) for source attribution, licensing, and ingestion.
+See [the Olist data guide](olist_data.md) for source attribution, licensing, and ingestion.
 
 ## Table grain and relationships
 

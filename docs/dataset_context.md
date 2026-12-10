@@ -76,11 +76,11 @@ relationship/cardinality is true. A changed dataset must be checked again.
 
 ## Olist registration and usage
 
-[contexts/olist.json](contexts/olist.json) registers Olist's three tables and all
+[data/contexts/olist.json](../data/contexts/olist.json) registers Olist's three tables and all
 24 columns. It records observed types, table grains, the two observed item-to-parent
-relationships, and business definitions from [the Olist schema](schema.md). It preserves
+relationships, and business definitions from [the Olist schema](olist_schema.md). It preserves
 the original `lenght` column spellings. Source attribution and data reproduction
-remain in [the Olist data guide](README.md).
+remain in [the Olist data guide](olist_data.md).
 
 `OLIST_CONTEXT_PATH` is the application-owned metadata location, anchored to the
 repository rather than the working directory. No database is rebuilt or moved.
@@ -88,7 +88,7 @@ From the repository root:
 
 ```powershell
 @'
-from insightops.dataset_context import OLIST_CONTEXT_PATH, load_dataset_context
+from insightops.datasets.dataset_context import OLIST_CONTEXT_PATH, load_dataset_context
 
 context = load_dataset_context(OLIST_CONTEXT_PATH)
 print(context["dataset_id"])
@@ -125,7 +125,7 @@ temporary databases, and the checked-in Olist context; no downloaded data is nee
 
 ## Registered selection (SCRUM-24)
 
-`src/insightops/datasets.py` contains the application-owned `DATASETS` dictionary:
+`src/insightops/datasets/registry.py` contains the application-owned `DATASETS` dictionary:
 
 ```python
 DATASETS = {
@@ -147,9 +147,9 @@ an ordinary dictionary with `context` and `db_path`. Generation does not check f
 or open the database. For a complete Python request, reuse that snapshot:
 
 ```python
-from insightops.datasets import load_dataset
-from insightops.generate_sql import generate_sql
-from insightops.execute_sql import execute_sql
+from insightops.datasets.registry import load_dataset
+from insightops.queries.generate_sql import generate_sql
+from insightops.queries.execute_sql import execute_sql
 
 dataset = load_dataset("olist")
 sql = generate_sql("How many orders are there?", dataset=dataset)
@@ -157,13 +157,13 @@ result = execute_sql(sql, dataset=dataset)
 ```
 
 The generation call requires configured Groq credentials, as documented in the
-[Text-to-SQL setup guide](../README.md#setup). `execute_sql` still accepts previously generated/reviewed SQL without
+[Text-to-SQL setup guide](text_to_sql.md#setup). `execute_sql` still accepts previously generated/reviewed SQL without
 Groq. Existing calls without a snapshot retain Olist defaults. For standalone
 validation of another dataset, pass its trusted table set:
 
 ```python
-from insightops.datasets import dataset_schema
-from insightops.validate_sql import validate_sql
+from insightops.datasets.registry import dataset_schema
+from insightops.queries.validate_sql import validate_sql
 
 normalized = validate_sql(sql, allowed_tables=set(dataset_schema(dataset)))
 ```

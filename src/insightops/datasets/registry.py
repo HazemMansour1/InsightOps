@@ -4,7 +4,7 @@ from pathlib import Path
 
 from .dataset_context import OLIST_CONTEXT_PATH, load_dataset_context
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 DATASETS = {
     "olist": {
         "context_path": OLIST_CONTEXT_PATH,

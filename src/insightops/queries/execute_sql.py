@@ -14,10 +14,10 @@ from pathlib import Path
 
 import duckdb
 
-from .datasets import dataset_schema, load_dataset
+from ..datasets.registry import dataset_schema, load_dataset
 from .validate_sql import MAX_SQL_BYTES, validate_sql
 
-PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PROJECT_ROOT = Path(__file__).resolve().parents[3]
 MAX_RESULT_BYTES = 1_048_576
 MAX_REQUEST_BYTES = 128 * 1024
 
@@ -194,7 +194,7 @@ def _run_worker(request: bytes, deadline: float) -> bytes:
     # -I ignores user Python settings; only this trusted source directory is added.
     bootstrap = (
         "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
-        "runpy.run_module('insightops.execute_sql',run_name='__main__')"
+        "runpy.run_module('insightops.queries.execute_sql',run_name='__main__')"
     )
     environment = {
         name: os.environ[name]
@@ -322,7 +322,7 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
     if not args.execute:
         parser.error(
-            "Execution requires --execute. Use insightops.generate_sql for generation only."
+            "Execution requires --execute. Use insightops.queries.generate_sql for generation only."
         )
     from .generate_sql import generate_sql
 

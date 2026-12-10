@@ -2,7 +2,7 @@ from copy import deepcopy
 
 import pytest
 
-from insightops import datasets
+from insightops.datasets import registry as datasets
 
 
 @pytest.mark.parametrize("dataset_id", ["unknown", "../olist", "", None])

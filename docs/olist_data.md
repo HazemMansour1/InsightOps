@@ -33,7 +33,7 @@ Kaggle version were not recorded; do not infer a version from the row counts.
 | `data/raw/olist_products_dataset.csv` | Product categories and physical attributes |
 
 Other downloaded CSVs may remain in `data/raw/`; this check only reads these three.
-The entire `data/raw/` directory is ignored by Git. Commit this README, source code,
+The entire `data/raw/` directory is ignored by Git. Commit this guide, source code,
 and tests, but not the CSVs or archive.
 
 ## Verification
@@ -41,7 +41,7 @@ and tests, but not the CSVs or archive.
 After following the project setup instructions in the root README, run:
 
 ```powershell
-uv run python src/insightops/verify_olist.py --data-dir data/raw
+uv run python src/insightops/datasets/verify_olist.py --data-dir data/raw
 ```
 
 The checker uses only the Python standard library. It requires exact headers in
@@ -87,7 +87,7 @@ Install the locked dependencies and run ingestion from the repository root:
 
 ```powershell
 uv sync --locked
-uv run --directory src python -m insightops.ingest_olist
+uv run --directory src python -m insightops.datasets.ingest_olist
 ```
 
 `--directory src` allows Python to import the source package without installing
@@ -97,7 +97,7 @@ root, so this change of working directory does not change their meaning.
 To override paths, use absolute paths or paths relative to `src`:
 
 ```powershell
-uv run --directory src python -m insightops.ingest_olist --data-dir ../data/raw --db ../data/processed/olist.duckdb
+uv run --directory src python -m insightops.datasets.ingest_olist --data-dir ../data/raw --db ../data/processed/olist.duckdb
 ```
 
 The three required CSVs map to `orders`, `order_items`, and `products`. The existing
@@ -170,7 +170,7 @@ permission restrictions described above. The normal commands remain unchanged.
 
 ## Schema and sales joins (SCRUM-20)
 
-See [the schema and join reference](schema.md) for table grain, observed column
+See [the schema and join reference](olist_schema.md) for table grain, observed column
 types and null counts, verified keys, and reproducible SQL commands. The SQL files
 contain no local paths; the caller selects the database through a read-only
 connection.

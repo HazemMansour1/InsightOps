@@ -3,13 +3,13 @@ from copy import deepcopy
 
 import pytest
 
-from insightops.dataset_context import (
+from insightops.datasets.dataset_context import (
     OLIST_CONTEXT_PATH,
     load_dataset_context,
     validate_dataset_context,
 )
-from insightops.ingest_olist import TABLE_FILES
-from insightops.verify_olist import EXPECTED_HEADERS
+from insightops.datasets.ingest_olist import TABLE_FILES
+from insightops.datasets.verify_olist import EXPECTED_HEADERS
 
 
 @pytest.fixture

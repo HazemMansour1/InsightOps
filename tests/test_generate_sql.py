@@ -12,7 +12,8 @@ import httpx
 import pytest
 from groq.types.chat import ChatCompletion
 
-from insightops import datasets, generate_sql
+from insightops.datasets import registry as datasets
+from insightops.queries import generate_sql
 
 FAKE_KEY = "offline-test-key-not-a-real-credential"
 QUESTION = "How much delivered-order merchandise value did we have in January 2018?"
@@ -342,7 +343,7 @@ def test_cli_missing_key_exits_cleanly_without_network():
     environment = dict(os.environ)
     environment.pop("GROQ_API_KEY", None)
     result = subprocess.run(
-        [sys.executable, "-m", "insightops.generate_sql", QUESTION],
+        [sys.executable, "-m", "insightops.queries.generate_sql", QUESTION],
         cwd=Path(__file__).resolve().parents[1] / "src",
         env=environment,
         capture_output=True,

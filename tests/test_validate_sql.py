@@ -2,8 +2,8 @@ from pathlib import Path
 
 import pytest
 
-from insightops.datasets import dataset_schema
-from insightops.validate_sql import MAX_SQL_BYTES, validate_sql
+from insightops.datasets.registry import dataset_schema
+from insightops.queries.validate_sql import MAX_SQL_BYTES, validate_sql
 
 
 @pytest.mark.parametrize(
