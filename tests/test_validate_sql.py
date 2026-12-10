@@ -2,6 +2,7 @@ from pathlib import Path
 
 import pytest
 
+from insightops.datasets import dataset_schema
 from insightops.validate_sql import MAX_SQL_BYTES, validate_sql
 
 
@@ -110,3 +111,50 @@ def test_qualified_cte_name_cannot_hide_a_physical_table():
 def test_deep_expression_is_rejected():
     with pytest.raises(ValueError, match="complexity|parsed"):
         validate_sql("SELECT " + "(" * 80 + "price" + ")" * 80 + " FROM order_items")
+
+
+def test_allowlists_are_scoped_to_each_call(shop_dataset):
+    shop_tables = set(dataset_schema(shop_dataset))
+    sql = "SELECT region FROM customers"
+    assert validate_sql(sql, allowed_tables=shop_tables) == sql
+    with pytest.raises(ValueError, match="outside the selected dataset"):
+        validate_sql(sql)
+    assert validate_sql("SELECT * FROM products")
+    with pytest.raises(ValueError, match="outside the selected dataset"):
+        validate_sql("SELECT * FROM products", allowed_tables=shop_tables)
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM order_items",
+        "SELECT * FROM main.products",
+        "WITH hidden AS (SELECT * FROM products) SELECT * FROM orders",
+        "SELECT * FROM orders WHERE order_id IN (SELECT order_id FROM order_items)",
+        "WITH customers AS (SELECT * FROM orders) SELECT * FROM customers",
+        "DROP TABLE orders",
+        "UPDATE orders SET order_status = 'bad'",
+        "COPY orders TO 'dump.csv'",
+        "ATTACH 'other.duckdb' AS other",
+        "SET enable_external_access = true",
+        "SELECT * FROM orders; SELECT * FROM customers",
+        "SELECT * FROM read_csv('private.csv')",
+        "WITH hidden AS (SELECT * FROM read_text('private.txt')) SELECT * FROM orders",
+        "SELECT getenv('GROQ_API_KEY') FROM orders",
+        "SELECT * FROM information_schema.tables",
+        "SELECT * FROM other.main.orders",
+        "WITH RECURSIVE c AS (SELECT * FROM orders) SELECT * FROM c",
+    ],
+)
+def test_selected_dataset_preserves_sql_restrictions(shop_dataset, sql):
+    with pytest.raises(ValueError):
+        validate_sql(sql, allowed_tables=set(dataset_schema(shop_dataset)))
+
+
+def test_empty_allowlist_does_not_fall_back_to_olist():
+    with pytest.raises(ValueError, match="outside the selected dataset"):
+        validate_sql("SELECT * FROM orders", allowed_tables=set())
+
+
+def test_allowlist_identifiers_are_case_insensitive():
+    assert validate_sql("SELECT * FROM MAIN.ORDERS", allowed_tables={"ORDERS"})

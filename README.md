@@ -66,7 +66,29 @@ Olist is registered in [data/contexts/olist.json](data/contexts/olist.json), usi
 the version 1 Dataset Context format. See [the format and usage guide](data/dataset_context.md)
 for its schema, relationships, business definitions, loading example, and trust
 boundaries. Loading this metadata requires no database, downloaded data, or API key.
-This metadata-only step leaves existing SQL generation and execution unchanged.
+SCRUM-23 introduced metadata only. SCRUM-24 connects registered contexts to SQL
+generation, validation, and execution; Olist remains the default dataset.
+
+## Registered datasets (SCRUM-24)
+
+The application-owned `DATASETS` dictionary in `src/insightops/datasets.py` binds
+each dataset ID to its context file and DuckDB file. Only Olist ships as a default
+registration; offline tests also register a small synthetic shop dataset.
+Adding a trusted registration requires metadata and a prepared local database,
+not changes to the SQL tools. There is no upload or automatic discovery feature.
+
+Existing commands default to Olist. To select it explicitly:
+
+```powershell
+uv run --directory src --env-file ../.env python -m insightops.generate_sql "How many orders are there?" --dataset olist
+uv run --directory src --env-file ../.env python -m insightops.execute_sql "How many orders are there?" --dataset olist --execute
+```
+
+Dataset IDs do not resolve arbitrary paths. Unknown IDs and conflicting `--db`
+overrides fail before Groq. `--db` remains supported only when it matches the
+selected registration; use `--dataset` to select another registered database.
+For Python usage, snapshot consistency, schema checks, and registration details,
+see [the Dataset Context guide](data/dataset_context.md#registered-selection-scrum-24).
 
 ## Generate SQL with Groq (SCRUM-21)
 
@@ -115,15 +137,16 @@ uv run --directory src --env-file ../.env python -m insightops.generate_sql "How
 
 `--directory src` makes the source package importable; `../.env` refers to the
 root dotenv file from that directory. Alternatively, set both variables directly
-in your shell and omit `--env-file ../.env`. Reference-file paths are anchored to
-the project root. The prompt reads the committed
-[schema and business rules](data/schema.md) and
-[reference SQL](sql/monthly_merchandise_value.sql) as static context. It authorizes
-only `orders`, `order_items`, and `products`, explains their grain and joins, and
-uses purchase timestamps, distinct order counts, and item-price merchandise value
-excluding freight/payments. The reference month's dates and delivery filter are
-examples, not defaults for every question. Only the question and static reference
-context are sent to Groq; the generator does not read raw CSVs or database rows.
+in your shell and omit `--env-file ../.env`. Context-file paths are anchored to
+the project root through the trusted registry. The prompt now reads the selected
+Dataset Context, with structural schema in the system message and descriptive
+metadata in a separate user message. For Olist, that metadata preserves grains,
+joins, purchase periods, distinct order counts, and merchandise value excluding
+freight/payments. Olist's Markdown and reference SQL remain documentation and
+regression fixtures; they are no longer injected into every generation request.
+Only the question and selected metadata are sent to Groq; database paths, raw
+CSVs, and database rows are excluded. Description text cannot grant permissions,
+and prompt separation alone does not guarantee resistance to prompt injection.
 
 One request uses a 30-second timeout, zero SDK retries, temperature 0, and a
 1,024-token completion limit. A low temperature does not guarantee deterministic
@@ -161,7 +184,7 @@ WHERE orders.order_status = 'delivered'
     AND orders.order_purchase_timestamp < TIMESTAMP '2018-02-01 00:00:00';
 ```
 
-This matches the SCRUM-20 reference query supplied in the prompt. The generated
+This matched the SCRUM-20 reference query supplied in the prompt at that time. The generated
 SQL was not executed in SCRUM-21, and reproducing a supplied example does not
 demonstrate accuracy on unseen questions. No claim about the account's billing or
 remaining free-tier quota was verified by this run.
@@ -187,8 +210,8 @@ caches and `uv run --offline --no-sync` against the synced environment.
 ## Validate and execute locally (SCRUM-22)
 
 This is an **opt-in, single-user local prototype**, not a public SQL execution
-service or a complete OS-level sandbox. Use only the trusted database produced by
-our ingestion command. Keep the existing generation-only command when you only
+service or a complete OS-level sandbox. Use only trusted, application-registered
+databases. Keep the existing generation-only command when you only
 want to inspect SQL.
 
 ### Question to bounded results
@@ -205,8 +228,9 @@ uv run --directory src --env-file ../.env python -m insightops.execute_sql "How 
 before calling Groq. Invalid execution limits or a missing database file also fail
 before making a Groq request. `--timeout` configures the overall worker deadline
 in seconds (default 10); `--memory-mb` configures DuckDB's memory setting in decimal
-MB (default 256). The database defaults to `data/processed/olist.duckdb`; `--db` can select
-another **trusted** local fixture/database. Relative paths are resolved from
+MB (default 256). The default Olist registration uses `data/processed/olist.duckdb`.
+`--dataset` selects an application-owned registration; `--db` can only confirm
+that registration's path, not override it. Relative `--db` paths are resolved from
 `src` when using `--directory src`.
 
 The parent generates SQL once. A fresh child validates and runs it, returning
@@ -222,7 +246,8 @@ losing decimal precision. Queries without `ORDER BY` have no promised row order.
 scope analysis. It accepts one ordinary SELECT, including supported nonrecursive
 CTEs, subqueries, joins, filters, grouping, HAVING, ordering, and limits. Every
 nested expression is checked, including unused CTE definitions. Only references
-to `orders`, `order_items`, and `products` (unqualified or in `main`) are allowed.
+to the selected context's authorized tables (unqualified or in `main`) are allowed;
+Olist defaults to `orders`, `order_items`, and `products`.
 CTE names must be unique and cannot shadow those base table names. Columns still
 need to bind successfully in DuckDB; parsing does not establish semantic validity.
 
@@ -235,8 +260,10 @@ nodes, and depth 64. Comments are removed from the normalized SQL before executi
 Mutations, DDL, COPY, ATTACH, INSTALL/LOAD, PRAGMA/SET/RESET, multiple executable
 statements, external/file scans, table functions, other catalogs/schemas, system
 tables, user-defined functions, recursive CTEs, set operations, and windows are
-not supported. The executor also rejects views in place of the three base tables
-and stored user-defined functions/macros that might change name resolution.
+not supported. The executor also rejects views in place of registered base tables
+and stored user-defined functions/macros that might change name resolution. Before
+query execution, authorized tables must match the context's complete column/type
+definitions, including rejecting extra columns that `SELECT *` might expose.
 
 ### Execution controls and limits
 

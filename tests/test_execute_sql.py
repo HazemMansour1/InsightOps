@@ -1,4 +1,5 @@
 import hashlib
+import json
 import subprocess
 import sys
 import time
@@ -8,28 +9,8 @@ from unittest.mock import Mock
 import duckdb
 import pytest
 
-from insightops import execute_sql
+from insightops import datasets, execute_sql
 from insightops import generate_sql as generator
-
-
-@pytest.fixture
-def database(tmp_path):
-    path = tmp_path / "olist.duckdb"
-    with duckdb.connect(str(path)) as connection:
-        connection.execute("""
-            CREATE TABLE orders (order_id VARCHAR, order_status VARCHAR, order_purchase_timestamp TIMESTAMP);
-            CREATE TABLE order_items (order_id VARCHAR, order_item_id BIGINT, product_id VARCHAR, price DOUBLE);
-            CREATE TABLE products (product_id VARCHAR, product_category_name VARCHAR);
-            INSERT INTO orders VALUES
-                ('o1', 'delivered', '2018-01-01'),
-                ('o2', 'delivered', '2018-01-31'),
-                ('o3', 'canceled', '2018-01-10');
-            INSERT INTO order_items VALUES
-                ('o1', 1, 'p1', 10.10), ('o1', 2, 'p1', 10.10),
-                ('o2', 1, 'p2', 0.20), ('o3', 1, 'p2', 50);
-            INSERT INTO products VALUES ('p1', 'books'), ('p2', NULL);
-        """)
-    return path
 
 
 def test_reference_query_executes_correctly(database):
@@ -189,7 +170,7 @@ def test_expensive_query_hits_deadline_and_worker_is_reaped(database, monkeypatc
     with duckdb.connect(str(database)) as connection:
         connection.execute("DELETE FROM orders")
         connection.execute(
-            "INSERT INTO orders SELECT CAST(i AS VARCHAR), 'delivered', TIMESTAMP '2018-01-01' FROM range(20000) AS t(i)"
+            "INSERT INTO orders (order_id, order_status, order_purchase_timestamp) SELECT CAST(i AS VARCHAR), 'delivered', TIMESTAMP '2018-01-01' FROM range(20000) AS t(i)"
         )
     processes = []
     original_popen = subprocess.Popen
@@ -216,7 +197,7 @@ def test_expensive_query_hits_deadline_and_worker_is_reaped(database, monkeypatc
 def test_memory_setting_is_configurable_and_resource_failure_is_clear(database):
     with duckdb.connect(str(database)) as connection:
         connection.execute(
-            "INSERT INTO orders SELECT CAST(i AS VARCHAR), 'delivered', TIMESTAMP '2018-01-01' FROM range(100000) AS t(i)"
+            "INSERT INTO orders (order_id, order_status, order_purchase_timestamp) SELECT CAST(i AS VARCHAR), 'delivered', TIMESTAMP '2018-01-01' FROM range(100000) AS t(i)"
         )
     with pytest.raises(RuntimeError, match="memory budget"):
         execute_sql.execute_sql(
@@ -356,6 +337,9 @@ def test_cli_rejects_unavailable_database_before_generation(
     tmp_path, monkeypatch, capsys, path_kind
 ):
     path = tmp_path / "missing.duckdb" if path_kind == "missing" else tmp_path
+    monkeypatch.setitem(
+        datasets.DATASETS, "olist", {**datasets.DATASETS["olist"], "db_path": path}
+    )
     generate = Mock(
         side_effect=AssertionError("A missing database must not call Groq.")
     )
@@ -380,7 +364,9 @@ def test_cli_executes_mocked_generation_and_prints_bounded_result(
     assert captured.err == ""
     assert "SELECT COUNT(*)" in captured.out
     assert '"rows": [[3]]' in captured.out
-    generate.assert_called_once_with("How many orders?")
+    generate.assert_called_once()
+    assert generate.call_args.args == ("How many orders?",)
+    assert generate.call_args.kwargs["dataset"]["db_path"] == database
 
 
 def test_cli_reports_rejected_generation_without_retry(database, monkeypatch, capsys):
@@ -392,3 +378,133 @@ def test_cli_reports_rejected_generation_without_retry(database, monkeypatch, ca
     assert "ERROR: Exactly one SELECT" in captured.err
     assert "Traceback" not in captured.err
     generate.assert_called_once()
+
+
+def test_shared_table_names_use_only_selected_database(database, shop_dataset):
+    sql = "SELECT order_id FROM orders ORDER BY order_id"
+    assert execute_sql.execute_sql(sql)["rows"] == [["o1"], ["o2"], ["o3"]]
+    assert execute_sql.execute_sql(sql, dataset=shop_dataset)["rows"] == [
+        ["shop-1"],
+        ["shop-2"],
+    ]
+    # Selecting another dataset must not change the default selection for later calls.
+    assert execute_sql.execute_sql(sql)["rows"] == [["o1"], ["o2"], ["o3"]]
+
+
+def test_second_dataset_join_executes(shop_dataset):
+    result = execute_sql.execute_sql(
+        """
+        SELECT c.region, COUNT(*) AS order_count
+        FROM orders o JOIN customers c ON o.customer_id = c.customer_id
+        GROUP BY c.region ORDER BY c.region
+        """,
+        dataset=shop_dataset,
+    )
+    assert result == {
+        "columns": ["region", "order_count"],
+        "rows": [["east", 1], ["west", 1]],
+        "truncated": False,
+    }
+
+
+@pytest.mark.parametrize(
+    "sql",
+    [
+        "SELECT * FROM products",
+        "WITH hidden AS (SELECT * FROM order_items) SELECT * FROM orders",
+        "SELECT * FROM orders WHERE order_id IN (SELECT order_id FROM order_items)",
+        "DROP TABLE customers",
+        "SELECT * FROM read_csv('private.csv')",
+    ],
+)
+def test_worker_enforces_selected_allowlist_and_preserves_database(shop_dataset, sql):
+    path = shop_dataset["db_path"]
+    before = hashlib.sha256(path.read_bytes()).digest()
+    with pytest.raises(ValueError):
+        execute_sql.execute_sql(sql, dataset=shop_dataset)
+    assert hashlib.sha256(path.read_bytes()).digest() == before
+
+
+@pytest.mark.parametrize(
+    "alteration",
+    [
+        "ALTER TABLE orders ADD COLUMN secret VARCHAR",
+        "ALTER TABLE orders DROP COLUMN order_approved_at",
+        "ALTER TABLE orders ALTER COLUMN order_approved_at TYPE VARCHAR",
+    ],
+)
+def test_worker_rejects_mismatched_schema_before_select_star(shop_dataset, alteration):
+    with duckdb.connect(str(shop_dataset["db_path"])) as connection:
+        connection.execute(alteration)
+    with pytest.raises(ValueError, match="schema does not match"):
+        execute_sql.execute_sql("SELECT * FROM orders", dataset=shop_dataset)
+
+
+def test_extra_database_tables_do_not_grant_access(database):
+    with duckdb.connect(str(database)) as connection:
+        connection.execute("CREATE TABLE private_notes AS SELECT 'secret' AS note")
+    assert execute_sql.execute_sql("SELECT COUNT(*) FROM orders")["rows"] == [[3]]
+    with pytest.raises(ValueError, match="outside the selected dataset"):
+        execute_sql.execute_sql("SELECT * FROM private_notes")
+
+
+def test_python_api_rejects_database_override_from_another_dataset(
+    database, shop_dataset
+):
+    with pytest.raises(ValueError, match="does not match the selected dataset"):
+        execute_sql.execute_sql(
+            "SELECT COUNT(*) FROM orders", database, dataset=shop_dataset
+        )
+
+
+def test_cli_rejects_conflicting_database_before_generation(
+    database, shop_dataset, monkeypatch, capsys
+):
+    generate = Mock(side_effect=AssertionError("Conflicting paths must not call Groq."))
+    monkeypatch.setattr(generator, "generate_sql", generate)
+    assert (
+        execute_sql.main(
+            ["Count orders", "--execute", "--dataset", "shop", "--db", str(database)]
+        )
+        == 1
+    )
+    assert "does not match the selected dataset" in capsys.readouterr().err
+    generate.assert_not_called()
+
+
+def test_execution_cli_rejects_unknown_dataset_before_generation(monkeypatch, capsys):
+    generate = Mock(side_effect=AssertionError("Unknown datasets must not call Groq."))
+    monkeypatch.setattr(generator, "generate_sql", generate)
+    assert (
+        execute_sql.main(["Count orders", "--execute", "--dataset", "../unknown"]) == 1
+    )
+    assert "Unknown registered dataset" in capsys.readouterr().err
+    generate.assert_not_called()
+
+
+def test_cli_reuses_one_snapshot_when_registry_and_context_change(
+    shop_dataset, database, monkeypatch, capsys
+):
+    context_path = datasets.DATASETS["shop"]["context_path"]
+    load_context = Mock(wraps=datasets.load_dataset_context)
+    monkeypatch.setattr(datasets, "load_dataset_context", load_context)
+
+    def generate(question, *, dataset):
+        assert dataset["db_path"] == shop_dataset["db_path"]
+        changed = json.loads(context_path.read_text(encoding="utf-8"))
+        changed["tables"][0]["columns"].append(
+            {"name": "future_column", "type": "VARCHAR"}
+        )
+        context_path.write_text(json.dumps(changed), encoding="utf-8")
+        # Neither the edited file nor a new registry path can rebind this request.
+        monkeypatch.setitem(
+            datasets.DATASETS,
+            "shop",
+            {"context_path": context_path, "db_path": database},
+        )
+        return "SELECT COUNT(*) AS order_count FROM orders"
+
+    monkeypatch.setattr(generator, "generate_sql", generate)
+    assert execute_sql.main(["Count orders", "--execute", "--dataset", "shop"]) == 0
+    assert '"rows": [[2]]' in capsys.readouterr().out
+    load_context.assert_called_once_with(context_path)

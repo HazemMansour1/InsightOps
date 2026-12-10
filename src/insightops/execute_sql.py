@@ -14,10 +14,10 @@ from pathlib import Path
 
 import duckdb
 
-from .validate_sql import MAX_SQL_BYTES, TABLES, validate_sql
+from .datasets import dataset_schema, load_dataset
+from .validate_sql import MAX_SQL_BYTES, validate_sql
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_DB = PROJECT_ROOT / "data/processed/olist.duckdb"
 MAX_RESULT_BYTES = 1_048_576
 MAX_REQUEST_BYTES = 128 * 1024
 
@@ -48,16 +48,27 @@ def restricted_connect(db_path: Path, memory_mb: int, timeout_ms: int):
     return connection
 
 
-def _check_database(connection):
+def _check_database(connection, schema: dict[str, dict[str, str]]):
+    """Require registered base tables and their complete column/type definitions."""
     objects = connection.execute("""
         SELECT table_name, table_type FROM information_schema.tables
         WHERE table_catalog = current_database() AND table_schema = 'main'
-            AND table_name IN ('orders', 'order_items', 'products')
     """).fetchall()
-    if dict(objects) != {table: "BASE TABLE" for table in TABLES}:
+    table_types = {name.lower(): kind for name, kind in objects}
+    if any(table_types.get(table) != "BASE TABLE" for table in schema):
         raise ValueError(
-            "The trusted database must contain the three Olist base tables, not views."
+            "The trusted database must contain the registered base tables, not views."
         )
+    columns = connection.execute("""
+        SELECT table_name, column_name, data_type FROM information_schema.columns
+        WHERE table_catalog = current_database() AND table_schema = 'main'
+    """).fetchall()
+    actual_schema = {table: {} for table in schema}
+    for table, column, data_type in columns:
+        if table.lower() in actual_schema:
+            actual_schema[table.lower()][column.lower()] = data_type
+    if actual_schema != schema:
+        raise ValueError("Database schema does not match the selected Dataset Context.")
     if connection.execute(
         "SELECT COUNT(*) FROM duckdb_functions() WHERE NOT internal"
     ).fetchall()[0][0]:
@@ -85,11 +96,13 @@ def _remaining_time(deadline: float) -> float:
 
 
 def _validate_execution_options(
-    db_path: Path,
+    db_path: Path | None,
     timeout: float,
     memory_mb: int,
     max_rows: int = 100,
     max_bytes: int = MAX_RESULT_BYTES,
+    *,
+    dataset: dict,
 ) -> Path:
     """Share preflight checks between the CLI and direct Python callers."""
     if not math.isfinite(timeout) or timeout <= 0:
@@ -98,20 +111,26 @@ def _validate_execution_options(
         raise ValueError("Memory and row limits must be positive integers.")
     if type(max_bytes) is not int or not 256 <= max_bytes <= MAX_RESULT_BYTES:
         raise ValueError("Output byte limit must be between 256 bytes and 1 MiB.")
-    db_path = Path(db_path).resolve()
-    if not db_path.is_file():
-        raise ValueError("Local DuckDB database is missing. Run Olist ingestion first.")
-    return db_path
+    registered_db = dataset["db_path"]
+    if db_path is not None and Path(db_path).resolve() != registered_db:
+        raise ValueError(
+            "Database path does not match the selected dataset registration."
+        )
+    if not registered_db.is_file():
+        raise ValueError(
+            "Local DuckDB database is missing. Prepare the registered dataset first."
+        )
+    return registered_db
 
 
 def _query_in_worker(request: dict) -> dict:
-    sql = validate_sql(request["sql"])
+    sql = validate_sql(request["sql"], allowed_tables=set(request["schema"]))
     with restricted_connect(
         Path(request["db"]),
         request["memory_mb"],
         max(1, int(_remaining_time(request["deadline"]) * 1000)),
     ) as connection:
-        _check_database(connection)
+        _check_database(connection, request["schema"])
         # The normalized SELECT is wrapped, never the original untrusted SQL text.
         cursor = connection.execute(
             f"SELECT * FROM ({sql}) AS bounded_result LIMIT {request['max_rows'] + 1}"
@@ -235,8 +254,9 @@ def _run_worker(request: bytes, deadline: float) -> bytes:
 
 def execute_sql(
     sql: str,
-    db_path: Path = DEFAULT_DB,
+    db_path: Path | None = None,
     *,
+    dataset: dict | None = None,
     timeout: float = 10.0,
     memory_mb: int = 256,
     max_rows: int = 100,
@@ -245,14 +265,17 @@ def execute_sql(
     """Validate/execute in a fresh worker; kill and reap it on timeout or output overflow."""
     if not isinstance(sql, str) or len(sql.encode("utf-8")) > MAX_SQL_BYTES:
         raise ValueError("SQL must be text of at most 16 KiB.")
+    if dataset is None:
+        dataset = load_dataset()
     db_path = _validate_execution_options(
-        db_path, timeout, memory_mb, max_rows, max_bytes
+        db_path, timeout, memory_mb, max_rows, max_bytes, dataset=dataset
     )
     deadline = time.monotonic() + timeout
     request = _encode(
         {
             "sql": sql,
             "db": str(db_path),
+            "schema": dataset_schema(dataset),
             "deadline": deadline,
             "memory_mb": memory_mb,
             "max_rows": max_rows,
@@ -292,7 +315,10 @@ def main(argv: list[str] | None = None) -> int:
     )
     parser.add_argument("--timeout", type=float, default=10.0)
     parser.add_argument("--memory-mb", type=int, default=256)
-    parser.add_argument("--db", type=Path, default=DEFAULT_DB)
+    parser.add_argument("--dataset", default="olist", help="Registered dataset ID.")
+    parser.add_argument(
+        "--db", type=Path, help="Must match the selected dataset's registered database."
+    )
     args = parser.parse_args(argv)
     if not args.execute:
         parser.error(
@@ -301,10 +327,17 @@ def main(argv: list[str] | None = None) -> int:
     from .generate_sql import generate_sql
 
     try:
-        db_path = _validate_execution_options(args.db, args.timeout, args.memory_mb)
-        sql = generate_sql(args.question)
+        dataset = load_dataset(args.dataset)
+        db_path = _validate_execution_options(
+            args.db, args.timeout, args.memory_mb, dataset=dataset
+        )
+        sql = generate_sql(args.question, dataset=dataset)
         result = execute_sql(
-            sql, db_path, timeout=args.timeout, memory_mb=args.memory_mb
+            sql,
+            db_path,
+            dataset=dataset,
+            timeout=args.timeout,
+            memory_mb=args.memory_mb,
         )
     except (ValueError, RuntimeError, TimeoutError, OSError) as error:
         print(f"ERROR: {error}", file=sys.stderr)

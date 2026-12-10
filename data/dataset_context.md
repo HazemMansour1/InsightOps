@@ -78,9 +78,9 @@ relationship/cardinality is true. A changed dataset must be checked again.
 
 [contexts/olist.json](contexts/olist.json) registers Olist's three tables and all
 24 columns. It records observed types, table grains, the two observed item-to-parent
-relationships, and business definitions from [schema.md](schema.md). It preserves
+relationships, and business definitions from [the Olist schema](schema.md). It preserves
 the original `lenght` column spellings. Source attribution and data reproduction
-remain in [README.md](README.md).
+remain in [the Olist data guide](README.md).
 
 `OLIST_CONTEXT_PATH` is the application-owned metadata location, anchored to the
 repository rather than the working directory. No database is rebuilt or moved.
@@ -118,8 +118,90 @@ This loader stores text without sending it to an LLM. It is not a prompt-injecti
 filter or an upload security boundary; it currently reads application-chosen
 local metadata, without upload-size/resource controls.
 
-SCRUM-23 does not connect the context to SQL generation, validation, or execution.
-Those modules retain their existing Olist behavior and restrictions. Context-driven
-SQL, schema discovery, uploads, dataset isolation, and user-review workflows belong
-to later issues. Offline tests use synthetic metadata and the checked-in Olist
-context; they do not require downloaded data or a local database.
+SCRUM-23 introduced metadata only. SCRUM-24 connects the context to SQL generation,
+validation, and execution as described below. Schema discovery, uploads, and
+user-review workflows remain future work. Offline tests use synthetic metadata,
+temporary databases, and the checked-in Olist context; no downloaded data is needed.
+
+## Registered selection (SCRUM-24)
+
+`src/insightops/datasets.py` contains the application-owned `DATASETS` dictionary:
+
+```python
+DATASETS = {
+    "olist": {
+        "context_path": OLIST_CONTEXT_PATH,
+        "db_path": PROJECT_ROOT / "data/processed/olist.duckdb",
+    },
+}
+```
+
+A trusted application maintainer can add an entry pointing to another validated
+context and prepared DuckDB database. The context's `dataset_id` must match the
+registry key. Only Olist is registered by default; the synthetic `shop` registration
+exists in tests and needs no committed database or additional production setup.
+Registering a dataset does not change the generation, validation, or execution code.
+
+`load_dataset("olist")` resolves both paths and loads the context once, returning
+an ordinary dictionary with `context` and `db_path`. Generation does not check for
+or open the database. For a complete Python request, reuse that snapshot:
+
+```python
+from insightops.datasets import load_dataset
+from insightops.generate_sql import generate_sql
+from insightops.execute_sql import execute_sql
+
+dataset = load_dataset("olist")
+sql = generate_sql("How many orders are there?", dataset=dataset)
+result = execute_sql(sql, dataset=dataset)
+```
+
+The generation call requires configured Groq credentials, as documented in the
+[Text-to-SQL setup guide](../README.md#setup). `execute_sql` still accepts previously generated/reviewed SQL without
+Groq. Existing calls without a snapshot retain Olist defaults. For standalone
+validation of another dataset, pass its trusted table set:
+
+```python
+from insightops.datasets import dataset_schema
+from insightops.validate_sql import validate_sql
+
+normalized = validate_sql(sql, allowed_tables=set(dataset_schema(dataset)))
+```
+
+The snapshots and allowlist arguments are for trusted application code. Never
+construct them directly from a user/model JSON response; successful metadata
+validation does not register a dataset or grant permissions. Treat a snapshot as
+read-only for the request. The CLI resolves one snapshot before calling Groq and
+passes it through to execution, without a global active dataset, reloading files,
+or selecting a new registry entry midway. No fingerprint is needed for this flow:
+the worker receives the same database path and structural schema from the parent.
+Descriptions and business text are excluded from worker requests.
+
+The worker retains all existing restrictions, validates SQL with the selected
+table allowlist, and checks the opened database before executing. Registered
+objects must be base tables, and their complete column names and canonical
+DuckDB type labels must match the snapshot. Identifier comparison ignores ASCII
+case. Use observed type labels rather than aliases. Extra columns, missing columns,
+changed types, views, and user-defined functions/macros cause clear failures.
+Unregistered tables may exist in a database but remain inaccessible to SQL.
+
+The generation prompt separates generic system instructions and authorized schema
+from a user-role message containing descriptive metadata. It includes no other
+dataset's rules/examples or local database path. Descriptions can inform business
+meaning but cannot change the schema allowlist, file binding, or execution policy.
+This is not a guarantee against prompt injection or incorrect generated answers;
+SQL authorization and restricted execution remain independent of the model.
+
+Both CLIs support `--dataset <registered_id>`, defaulting to `olist`. Execution
+retains `--execute`, limit options, and `--db`; the latter must resolve to the
+selected registration's path. Unknown IDs, conflicting overrides, invalid limits,
+and missing database files fail before generation. Relative `--db` paths are still
+relative to the command's working directory. There is no user-supplied context-path
+or arbitrary database-path selection option.
+
+Tests cover Olist regressions, a second dataset with the same `orders` schema but
+different rows, different permitted joins, forbidden nested references, schema
+drift, and registry/context changes during generation. This consistency check
+does not version row contents, validate business descriptions, or provide user
+authentication. The local subprocess remains **not an OS sandbox**, including on
+Windows; trusted registration is not protection against hostile filesystem writers.

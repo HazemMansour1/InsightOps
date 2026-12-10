@@ -6,8 +6,9 @@ from sqlglot.errors import OptimizeError, ParseError, TokenError, UnsupportedErr
 from sqlglot.optimizer.normalize_identifiers import normalize_identifiers
 from sqlglot.optimizer.scope import Scope, traverse_scope
 
+from .datasets import dataset_schema, load_dataset
+
 MAX_SQL_BYTES = 16_384
-TABLES = {"orders", "order_items", "products"}
 
 # Exact node types: unknown functions and syntax are rejected, including subclasses.
 ALLOWED_NODES = {
@@ -85,12 +86,15 @@ CAST_TYPES = {
 DATE_PARTS = {"YEAR", "QUARTER", "MONTH", "WEEK", "DAY", "HOUR", "MINUTE", "SECOND"}
 
 
-def validate_sql(sql: str) -> str:
+def validate_sql(sql: str, *, allowed_tables: set[str] | None = None) -> str:
     """Return normalized SQL only when every expression and source is supported."""
     if not isinstance(sql, str) or not sql.strip():
         raise ValueError("SQL must be nonempty text.")
     if len(sql.encode("utf-8")) > MAX_SQL_BYTES:
         raise ValueError("SQL exceeds the 16 KiB input limit.")
+    if allowed_tables is None:
+        allowed_tables = set(dataset_schema(load_dataset()))
+    tables = {name.lower() for name in allowed_tables}
     try:
         statements = [
             statement
@@ -122,7 +126,7 @@ def validate_sql(sql: str) -> str:
                     raise ValueError("Table functions and file scans are forbidden.")
                 if node.catalog or node.db not in {"", "main"}:
                     raise ValueError("Other catalogs and schemas are forbidden.")
-                if node.db and node.name not in TABLES:
+                if node.db and node.name not in tables:
                     raise ValueError(
                         "Qualified references must name an authorized base table."
                     )
@@ -134,21 +138,21 @@ def validate_sql(sql: str) -> str:
             ):
                 raise ValueError("Unsupported date part or SQL variable.")
 
-        if len(cte_names) != len(set(cte_names)) or TABLES.intersection(cte_names):
+        if len(cte_names) != len(set(cte_names)) or tables.intersection(cte_names):
             raise ValueError("Duplicate or shadowing CTE names are not supported.")
         physical_sources = 0
         for scope in traverse_scope(tree):
             for _, source in scope.selected_sources.values():
                 if isinstance(source, exp.Table):
-                    if source.name not in TABLES:
+                    if source.name not in tables:
                         raise ValueError(
-                            "Only orders, order_items, and products are permitted."
+                            "Query references a table outside the selected dataset."
                         )
                     physical_sources += 1
                 elif not isinstance(source, Scope):
                     raise TypeError("Unsupported query source.")
         if not physical_sources:
-            raise ValueError("The query must read an authorized Olist table.")
+            raise ValueError("The query must read an authorized dataset table.")
         return tree.sql(
             dialect="duckdb", comments=False, unsupported_level=sqlglot.ErrorLevel.RAISE
         )
