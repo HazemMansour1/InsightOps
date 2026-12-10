@@ -194,9 +194,10 @@ uv run --directory src --env-file ../.env python -m insightops.execute_sql "How 
 ```
 
 `--execute` explicitly opts in to local execution. Without it the command exits
-before calling Groq. `--timeout` configures the overall worker deadline in seconds
-(default 10); `--memory-mb` configures DuckDB's memory setting in decimal MB (default
-256). The database defaults to `data/processed/olist.duckdb`; `--db` can select
+before calling Groq. Invalid execution limits or a missing database file also fail
+before making a Groq request. `--timeout` configures the overall worker deadline
+in seconds (default 10); `--memory-mb` configures DuckDB's memory setting in decimal
+MB (default 256). The database defaults to `data/processed/olist.duckdb`; `--db` can select
 another **trusted** local fixture/database. Relative paths are resolved from
 `src` when using `--directory src`.
 

@@ -316,6 +316,58 @@ def test_cli_requires_opt_in_before_generation(monkeypatch):
     generate.assert_not_called()
 
 
+@pytest.mark.parametrize(
+    "options",
+    [
+        ["--timeout", "0"],
+        ["--timeout", "-1"],
+        ["--timeout", "nan"],
+        ["--timeout", "inf"],
+        ["--memory-mb", "0"],
+        ["--memory-mb", "-1"],
+    ],
+)
+def test_cli_rejects_invalid_options_before_generation(
+    database, monkeypatch, capsys, options
+):
+    generate = Mock(side_effect=AssertionError("Invalid options must not call Groq."))
+    monkeypatch.setattr(generator, "generate_sql", generate)
+
+    assert (
+        execute_sql.main(
+            [
+                "How many orders?",
+                "--execute",
+                "--db",
+                str(database),
+                *options,
+            ]
+        )
+        == 1
+    )
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert captured.err.startswith("ERROR:")
+    generate.assert_not_called()
+
+
+@pytest.mark.parametrize("path_kind", ["missing", "directory"])
+def test_cli_rejects_unavailable_database_before_generation(
+    tmp_path, monkeypatch, capsys, path_kind
+):
+    path = tmp_path / "missing.duckdb" if path_kind == "missing" else tmp_path
+    generate = Mock(
+        side_effect=AssertionError("A missing database must not call Groq.")
+    )
+    monkeypatch.setattr(generator, "generate_sql", generate)
+
+    assert execute_sql.main(["How many orders?", "--execute", "--db", str(path)]) == 1
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "database is missing" in captured.err
+    generate.assert_not_called()
+
+
 def test_cli_executes_mocked_generation_and_prints_bounded_result(
     database, monkeypatch, capsys
 ):

@@ -19,6 +19,7 @@ from .validate_sql import MAX_SQL_BYTES, TABLES, validate_sql
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_DB = PROJECT_ROOT / "data/processed/olist.duckdb"
 MAX_RESULT_BYTES = 1_048_576
+MAX_REQUEST_BYTES = 128 * 1024
 
 
 def restricted_connect(db_path: Path, memory_mb: int, timeout_ms: int):
@@ -72,13 +73,43 @@ def _encode(payload: dict) -> bytes:
     )
 
 
-def _query_in_worker(request: dict) -> dict:
-    sql = validate_sql(request["sql"])
-    remaining = request["deadline"] - time.monotonic()
+def _error_response(kind: str, message: str) -> dict:
+    return {"ok": False, "error": message, "kind": kind}
+
+
+def _remaining_time(deadline: float) -> float:
+    remaining = deadline - time.monotonic()
     if remaining <= 0:
         raise TimeoutError("Query exceeded the execution deadline.")
+    return remaining
+
+
+def _validate_execution_options(
+    db_path: Path,
+    timeout: float,
+    memory_mb: int,
+    max_rows: int = 100,
+    max_bytes: int = MAX_RESULT_BYTES,
+) -> Path:
+    """Share preflight checks between the CLI and direct Python callers."""
+    if not math.isfinite(timeout) or timeout <= 0:
+        raise ValueError("Execution timeout must be positive and finite.")
+    if any(type(value) is not int or value <= 0 for value in (memory_mb, max_rows)):
+        raise ValueError("Memory and row limits must be positive integers.")
+    if type(max_bytes) is not int or not 256 <= max_bytes <= MAX_RESULT_BYTES:
+        raise ValueError("Output byte limit must be between 256 bytes and 1 MiB.")
+    db_path = Path(db_path).resolve()
+    if not db_path.is_file():
+        raise ValueError("Local DuckDB database is missing. Run Olist ingestion first.")
+    return db_path
+
+
+def _query_in_worker(request: dict) -> dict:
+    sql = validate_sql(request["sql"])
     with restricted_connect(
-        Path(request["db"]), request["memory_mb"], max(1, int(remaining * 1000))
+        Path(request["db"]),
+        request["memory_mb"],
+        max(1, int(_remaining_time(request["deadline"]) * 1000)),
     ) as connection:
         _check_database(connection)
         # The normalized SELECT is wrapped, never the original untrusted SQL text.
@@ -108,40 +139,23 @@ def _query_in_worker(request: dict) -> dict:
 def _worker_main() -> int:
     """Internal pipe protocol. Never receive credentials or echo engine error bodies."""
     try:
-        data = sys.stdin.buffer.read(131_073)
-        if len(data) > 131_072:
+        data = sys.stdin.buffer.read(MAX_REQUEST_BYTES + 1)
+        if len(data) > MAX_REQUEST_BYTES:
             raise ValueError("Worker input exceeds the protocol limit.")
         result = _query_in_worker(json.loads(data))
-    except duckdb.InterruptException:
-        result = {
-            "ok": False,
-            "error": "Query exceeded the execution deadline.",
-            "kind": "timeout",
-        }
+    except (duckdb.InterruptException, TimeoutError):
+        result = _error_response("timeout", "Query exceeded the execution deadline.")
     except duckdb.OutOfMemoryException:
-        result = {
-            "ok": False,
-            "error": "Query exceeded the DuckDB memory budget.",
-            "kind": "resource",
-        }
+        result = _error_response("resource", "Query exceeded the DuckDB memory budget.")
     except (duckdb.BinderException, duckdb.CatalogException):
-        result = {
-            "ok": False,
-            "error": "Query could not be bound to the documented schema.",
-            "kind": "execution",
-        }
+        result = _error_response(
+            "execution", "Query could not be bound to the documented schema."
+        )
     except duckdb.Error:
-        result = {
-            "ok": False,
-            "error": "DuckDB rejected the query or database under the configured restrictions.",
-            "kind": "execution",
-        }
-    except TimeoutError:
-        result = {
-            "ok": False,
-            "error": "Query exceeded the execution deadline.",
-            "kind": "timeout",
-        }
+        result = _error_response(
+            "execution",
+            "DuckDB rejected the query or database under the configured restrictions.",
+        )
     except (ValueError, RecursionError) as error:
         # Validation messages are ours; JSON/encoding failures must not echo input.
         message = (
@@ -149,47 +163,15 @@ def _worker_main() -> int:
             if isinstance(error, (json.JSONDecodeError, UnicodeError))
             else str(error)
         )
-        result = {"ok": False, "error": message, "kind": "validation"}
+        result = _error_response("validation", message)
     except (TypeError, KeyError, AttributeError, OverflowError):
-        result = {"ok": False, "error": "Query worker failed.", "kind": "execution"}
+        result = _error_response("execution", "Query worker failed.")
     sys.stdout.buffer.write(_encode(result))
     return 0
 
 
-def execute_sql(
-    sql: str,
-    db_path: Path = DEFAULT_DB,
-    *,
-    timeout: float = 10.0,
-    memory_mb: int = 256,
-    max_rows: int = 100,
-    max_bytes: int = MAX_RESULT_BYTES,
-) -> dict:
-    """Validate/execute in a fresh worker; kill and reap it on timeout or output overflow."""
-    if not isinstance(sql, str) or len(sql.encode("utf-8")) > MAX_SQL_BYTES:
-        raise ValueError("SQL must be text of at most 16 KiB.")
-    if not math.isfinite(timeout) or timeout <= 0:
-        raise ValueError("Execution timeout must be positive and finite.")
-    if any(type(value) is not int or value <= 0 for value in (memory_mb, max_rows)):
-        raise ValueError("Memory and row limits must be positive integers.")
-    if type(max_bytes) is not int or not 256 <= max_bytes <= MAX_RESULT_BYTES:
-        raise ValueError("Output byte limit must be between 256 bytes and 1 MiB.")
-    db_path = Path(db_path).resolve()
-    if not db_path.is_file():
-        raise ValueError("Local DuckDB database is missing. Run Olist ingestion first.")
-    deadline = time.monotonic() + timeout
-    request = _encode(
-        {
-            "sql": sql,
-            "db": str(db_path),
-            "deadline": deadline,
-            "memory_mb": memory_mb,
-            "max_rows": max_rows,
-            "max_bytes": max_bytes,
-        }
-    )
-    if len(request) > 131_072:
-        raise ValueError("Worker input exceeds the protocol limit.")
+def _run_worker(request: bytes, deadline: float) -> bytes:
+    """Own process startup, bounded pipe I/O, the deadline, and unconditional cleanup."""
     # -I ignores user Python settings; only this trusted source directory is added.
     bootstrap = (
         "import runpy,sys;sys.path.insert(0,sys.argv.pop(1));"
@@ -231,34 +213,15 @@ def execute_sql(
         reader = threading.Thread(target=exchange, daemon=True)
         reader.start()
         try:
-            data = output.get(timeout=max(0, deadline - time.monotonic()))
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Query exceeded the execution deadline.")
+            data = output.get(timeout=_remaining_time(deadline))
             if len(data) > MAX_RESULT_BYTES:
                 raise RuntimeError("Query worker exceeded the output byte limit.")
-            process.wait(timeout=max(0, deadline - time.monotonic()))
+            process.wait(timeout=_remaining_time(deadline))
             if process.returncode != 0 or not data:
                 raise RuntimeError("Query worker exited without a valid result.")
-            try:
-                result = json.loads(data)
-            except (ValueError, UnicodeError):
-                raise RuntimeError("Query worker returned an invalid result.") from None
-            if not isinstance(result, dict) or type(result.get("ok")) is not bool:
-                raise RuntimeError("Query worker returned an invalid result.")
-            if not result.get("ok"):
-                error = result.get("error", "Query failed.")
-                if result.get("kind") == "timeout":
-                    raise TimeoutError(error)
-                if result.get("kind") == "validation":
-                    raise ValueError(error)
-                raise RuntimeError(error)
-            if len(data) > max_bytes:
-                raise RuntimeError("Query result exceeded the output byte limit.")
-            if time.monotonic() >= deadline:
-                raise TimeoutError("Query exceeded the execution deadline.")
-            result.pop("ok")
-            return result
-        except (queue.Empty, subprocess.TimeoutExpired):
+            _remaining_time(deadline)
+            return data
+        except (queue.Empty, subprocess.TimeoutExpired, TimeoutError):
             raise TimeoutError(
                 "Query exceeded the execution deadline; worker terminated."
             ) from None
@@ -268,6 +231,55 @@ def execute_sql(
             process.wait()
             reader.join(timeout=1)
             process.stdout.close()
+
+
+def execute_sql(
+    sql: str,
+    db_path: Path = DEFAULT_DB,
+    *,
+    timeout: float = 10.0,
+    memory_mb: int = 256,
+    max_rows: int = 100,
+    max_bytes: int = MAX_RESULT_BYTES,
+) -> dict:
+    """Validate/execute in a fresh worker; kill and reap it on timeout or output overflow."""
+    if not isinstance(sql, str) or len(sql.encode("utf-8")) > MAX_SQL_BYTES:
+        raise ValueError("SQL must be text of at most 16 KiB.")
+    db_path = _validate_execution_options(
+        db_path, timeout, memory_mb, max_rows, max_bytes
+    )
+    deadline = time.monotonic() + timeout
+    request = _encode(
+        {
+            "sql": sql,
+            "db": str(db_path),
+            "deadline": deadline,
+            "memory_mb": memory_mb,
+            "max_rows": max_rows,
+            "max_bytes": max_bytes,
+        }
+    )
+    if len(request) > MAX_REQUEST_BYTES:
+        raise ValueError("Worker input exceeds the protocol limit.")
+    data = _run_worker(request, deadline)
+    try:
+        result = json.loads(data)
+    except (ValueError, UnicodeError):
+        raise RuntimeError("Query worker returned an invalid result.") from None
+    if not isinstance(result, dict) or type(result.get("ok")) is not bool:
+        raise RuntimeError("Query worker returned an invalid result.")
+    if not result["ok"]:
+        message = result.get("error", "Query failed.")
+        if result.get("kind") == "timeout":
+            raise TimeoutError(message)
+        if result.get("kind") == "validation":
+            raise ValueError(message)
+        raise RuntimeError(message)
+    if len(data) > max_bytes:
+        raise RuntimeError("Query result exceeded the output byte limit.")
+    _remaining_time(deadline)
+    result.pop("ok")
+    return result
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -289,9 +301,10 @@ def main(argv: list[str] | None = None) -> int:
     from .generate_sql import generate_sql
 
     try:
+        db_path = _validate_execution_options(args.db, args.timeout, args.memory_mb)
         sql = generate_sql(args.question)
         result = execute_sql(
-            sql, args.db, timeout=args.timeout, memory_mb=args.memory_mb
+            sql, db_path, timeout=args.timeout, memory_mb=args.memory_mb
         )
     except (ValueError, RuntimeError, TimeoutError, OSError) as error:
         print(f"ERROR: {error}", file=sys.stderr)
