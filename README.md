@@ -44,6 +44,7 @@ After changing dependencies, commit the updated lockfile.
 
 ## Documentation
 
+- [Import one or multiple local CSVs and discover schemas](docs/csv_import.md)
 - [Olist download, attribution, verification, and ingestion](docs/olist_data.md)
 - [Olist schema, relationships, and business calculations](docs/olist_schema.md)
 - [Dataset Context format and trusted registrations](docs/dataset_context.md)

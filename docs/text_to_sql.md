@@ -5,10 +5,10 @@ Commands below run from the repository root.
 ## Registered datasets (SCRUM-24)
 
 The application-owned `DATASETS` dictionary in `src/insightops/datasets/registry.py` binds
-each dataset ID to its context file and DuckDB file. Only Olist ships as a default
-registration; offline tests also register a small synthetic shop dataset.
-Adding a trusted registration requires metadata and a prepared local database,
-not changes to the SQL tools. There is no upload or automatic discovery feature.
+built-in dataset IDs to their context and DuckDB files; Olist remains the default.
+SCRUM-25 adds [local CSV import and automatic schema discovery](csv_import.md).
+Completed imports become selectable from the managed store without editing Python
+source. Both mechanisms use the same SQL tools. There is no upload UI.
 
 Existing commands default to Olist. To select it explicitly:
 

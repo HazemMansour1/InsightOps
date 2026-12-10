@@ -119,8 +119,9 @@ filter or an upload security boundary; it currently reads application-chosen
 local metadata, without upload-size/resource controls.
 
 SCRUM-23 introduced metadata only. SCRUM-24 connects the context to SQL generation,
-validation, and execution as described below. Schema discovery, uploads, and
-user-review workflows remain future work. Offline tests use synthetic metadata,
+validation, and execution as described below. SCRUM-25 adds local multi-CSV import
+and schema discovery; upload UI and user-review workflows remain future work.
+Offline tests use synthetic metadata,
 temporary databases, and the checked-in Olist context; no downloaded data is needed.
 
 ## Registered selection (SCRUM-24)
@@ -138,8 +139,10 @@ DATASETS = {
 
 A trusted application maintainer can add an entry pointing to another validated
 context and prepared DuckDB database. The context's `dataset_id` must match the
-registry key. Only Olist is registered by default; the synthetic `shop` registration
-exists in tests and needs no committed database or additional production setup.
+registry key. Olist remains the default built-in registration. The synthetic `shop`
+registration exists in tests and needs no committed database or production setup.
+SCRUM-25 also resolves completed imports under `data/processed/datasets/<id>/`
+without editing this dictionary. See [CSV import](csv_import.md) for the CLI.
 Registering a dataset does not change the generation, validation, or execution code.
 
 `load_dataset("olist")` resolves both paths and loads the context once, returning
@@ -205,3 +208,19 @@ drift, and registry/context changes during generation. This consistency check
 does not version row contents, validate business descriptions, or provide user
 authentication. The local subprocess remains **not an OS sandbox**, including on
 Windows; trusted registration is not protection against hostile filesystem writers.
+
+## Discovered metadata and profiling (SCRUM-25)
+
+Local CSV imports write the same version 1 context, using actual DuckDB column
+names/types and empty relationships/business definitions. No descriptions or
+business meanings are inferred. Row counts, per-column null counts, original
+filenames/header mappings, and observed types are stored separately in `profile.json`;
+statistics do not extend this context format or grant SQL permissions.
+
+A completed managed registration contains fixed `dataset.duckdb`, `context.json`,
+and `profile.json` files. The registry derives their locations from a validated ID
+and the application-owned store, requires all three files, rejects links/path
+escapes, bounds the context size, and checks its dataset ID. Context JSON cannot
+select a different database. Built-in registrations take precedence and their IDs
+are reserved by the importer. Generated local metadata and databases remain ignored
+by Git; Olist's committed context remains in its existing location.
