@@ -43,3 +43,19 @@ uv run python src/insightops/verify_olist.py --data-dir data/raw
 The checker prints data row counts for the three required files and exits with a
 nonzero status if validation fails. Unit tests use temporary synthetic CSVs, so
 `uv run pytest` works without downloading the dataset.
+
+## Local DuckDB ingestion (SCRUM-19)
+
+After downloading the CSVs, load them into `data/processed/olist.duckdb`:
+
+```powershell
+uv sync --locked
+uv run --directory src python -m insightops.ingest_olist
+```
+
+The command replaces `orders`, `order_items`, and `products` in one transaction,
+verifies CSV/database counts and columns, and displays total orders and counts by
+order status using a new read-only connection. Reruns replace the three tables
+without duplicating rows. The generated database directory is ignored by Git.
+See [the data README](data/README.md#duckdb-ingestion-scrum-19) for options, SQL,
+and verification details.

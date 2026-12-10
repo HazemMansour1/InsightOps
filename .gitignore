@@ -4,6 +4,7 @@ __pycache__/
 *$py.class
 # Local external datasets and downloaded archives
 /data/raw/
+/data/processed/
 # C extensions
 *.so
 
