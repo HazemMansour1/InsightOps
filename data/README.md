@@ -167,3 +167,16 @@ All 38 tests and Ruff passed with DuckDB 2.0.1 on Python 3.12.12. Locked offline
 sync also succeeded. Sandbox verification used a temporary uv cache and
 `uv run --offline --no-sync`, with a temporary pytest cache, to avoid the cache
 permission restrictions described above. The normal commands remain unchanged.
+
+## Schema and sales joins (SCRUM-20)
+
+See [the schema and join reference](schema.md) for table grain, observed column
+types and null counts, verified keys, and reproducible SQL commands. The SQL files
+contain no local paths; the caller selects the database through a read-only
+connection.
+
+Run `sql/check_olist_joins.sql` before trusting the aggregation in
+`sql/monthly_merchandise_value.sql`. The example measures item-price merchandise
+value for delivered orders purchased in January 2018, excluding freight and
+payments; it is not necessarily recognized revenue. The schema document records
+the result and compares it with the aggregation before the products join.
