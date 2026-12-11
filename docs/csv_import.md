@@ -133,6 +133,20 @@ handling, SQL allowlists, and execution limits. Context schema and business text
 are supplied through the existing prompt boundaries; imported rows and profile
 reports are not automatically sent to the model.
 
+## Add reviewed business context
+
+After import, add descriptions and confirm joins with the metadata editor:
+
+```powershell
+uv run --directory src python -m insightops.datasets.edit_context shop_example `
+  --describe "orders.amount=Total order value in USD, excluding shipping." `
+  --relationship orders.customer_id customers.customer_id many_to_one
+```
+
+The next SQL request uses the saved annotations. Schema, original values, database
+permissions, and Olist remain unchanged. See [annotation editing](dataset_context.md#user-reviewed-annotations-scrum-26)
+for batch updates, limits, atomic saves, and the meaning of `confirmed`.
+
 ## Limits and safe publication
 
 | Limit | Default | CLI option |

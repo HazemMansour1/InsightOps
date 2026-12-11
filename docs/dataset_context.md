@@ -41,8 +41,8 @@ dependencies, classes, services, or database connector framework are required.
 Identifiers match `[A-Za-z_][A-Za-z0-9_]*`. Table names must be unique within the
 context; column names must be unique within each table. Checks and relationship
 lookups ignore ASCII case, matching DuckDB identifier resolution. Original
-spelling and case are preserved. This is an initial identifier convention; future
-CSV ingestion will need to map other source labels to safe internal identifiers.
+spelling and case are preserved. The CSV importer maps other source labels to
+these safe internal identifiers and keeps the source names in its profile.
 
 Optional descriptions must be nonempty text when present. Unknown fields,
 missing required fields, duplicate JSON object keys, and malformed JSON or UTF-8
@@ -120,8 +120,8 @@ local metadata, without upload-size/resource controls.
 
 SCRUM-23 introduced metadata only. SCRUM-24 connects the context to SQL generation,
 validation, and execution as described below. SCRUM-25 adds local multi-CSV import
-and schema discovery; upload UI and user-review workflows remain future work.
-Offline tests use synthetic metadata,
+and schema discovery; SCRUM-26 adds explicit annotation editing through a local CLI.
+Upload UI remains future work. Offline tests use synthetic metadata,
 temporary databases, and the checked-in Olist context; no downloaded data is needed.
 
 ## Registered selection (SCRUM-24)
@@ -224,3 +224,78 @@ escapes, bounds the context size, and checks its dataset ID. Context JSON cannot
 select a different database. Built-in registrations take precedence and their IDs
 are reserved by the importer. Generated local metadata and databases remain ignored
 by Git; Olist's committed context remains in its existing location.
+
+## User-reviewed annotations (SCRUM-26)
+
+Add or update column descriptions and explicitly confirm single-column joins
+without editing JSON. Only managed imported datasets can be edited; Olist and
+other application-owned `DATASETS` registrations are rejected. Run from the
+repository root after importing the two-table example in [CSV import](csv_import.md):
+
+```powershell
+uv run --directory src python -m insightops.datasets.edit_context shop_example `
+  --describe "orders.amount=Total order value in USD, excluding shipping." `
+  --describe "orders.order_id=Unique identifier for each order." `
+  --relationship orders.customer_id customers.customer_id many_to_one
+```
+
+The same command works with the local `scrum25_demo` dataset. Both options can
+be repeated in one command; all edits succeed together or none are published.
+The CLI prints the selected ID on success, or `ERROR:` to stderr and exit code 1
+on failure. It needs no API key, network connection, or database rebuild.
+
+- `--describe table.column=TEXT` adds or replaces the description of an existing
+  column. Identifiers are matched without ASCII case sensitivity; original schema
+  names and types stay intact. The first `=` separates the target from the text,
+  so text may itself contain `=`. Descriptions are preserved as supplied, must
+  contain non-whitespace text, and are limited to 4 KiB of UTF-8 bytes each.
+  Non-printable characters are rejected except newlines, carriage returns, and
+  tabs. Text is stored as annotation data, never parsed as commands or permissions.
+- `--relationship FROM_TABLE.COLUMN TO_TABLE.COLUMN CARDINALITY` requires existing
+  references in this dataset and one of the four v1 cardinalities above. This is
+  an explicit user declaration, so the CLI saves `status: confirmed`. The Python
+  operation also requires `confirmed` on relationship edits. Existing unrelated
+  relationships, including `observed` entries, are preserved.
+- Repeating an existing directed pair of endpoints updates its cardinality/status
+  rather than creating a duplicate. Duplicate targets or directed relationships
+  within one edit batch are rejected. Reversed endpoints remain separate declared
+  relationships; no equivalence or join inference is performed.
+- At least one edit is required. This task does not add deletion, table description
+  editing, business-definition editing, composite joins, or data-integrity checks.
+
+Python callers can use `update_dataset_context(dataset_id, descriptions={...},
+relationships=[...])` from `insightops.datasets.edit_context`. Description keys use
+`table.column`; relationship dictionaries use the complete six-field v1 shape
+shown above with `status: confirmed`. The function returns the saved context.
+It accepts an ID, never a caller-selected metadata or database path.
+
+The operation reserves `.<dataset_id>.lock` using the importer's existing exclusive
+reservation convention, then loads the current registered context under that
+reservation. It validates edits with the v1 validator and checks the serialized
+context against the existing 256 KiB limit before creating any temporary file.
+The new JSON is written to a private temporary file beside `context.json`, flushed
+and synchronized, then atomically replaces the original after its handle closes
+(including on Windows). Validation and pre-replacement write failures preserve
+the original bytes. Normal failure cleanup removes owned temporary files and
+reservations; it never removes another operation's reservation.
+
+The schema, database, profile, unrelated metadata, and SQL permissions remain
+unchanged. Reload the dataset for the next SQL request to receive the updated
+annotations. An already-loaded request snapshot stays unchanged. The existing
+Groq prompt includes annotations as descriptive data separate from its authorized
+system schema; validation and restricted execution do not grant privileges based
+on descriptions or confirmed joins. A mock-Groq integration test verifies this
+flow with a fresh two-CSV import and actual restricted execution.
+
+`confirmed` means a person declared the relationship; it does not guarantee unique
+keys, matching types, or referential integrity. Incorrect descriptions can still
+cause incorrect analytics, and prompt boundaries are not a complete injection
+defense. Existing SQL security controls remain necessary.
+
+Reservations coordinate cooperating local processes, not hostile filesystem
+writers or multiple users. An abrupt crash may leave a `.context-*.tmp` file or
+reservation requiring manual inspection, as with import staging. Atomic replacement
+prevents partial JSON visibility; it does not guarantee durability across power
+loss. If Windows prevents replacement because of another process's open handle,
+the operation fails without truncating the original. No new revision system,
+automatic retries, stale-lock recovery, or OS sandbox is introduced.
